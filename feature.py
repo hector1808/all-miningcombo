@@ -27,6 +27,9 @@ WOTD_SOURCE = "https://miningcombo.com/wp-json/wp/v2/pages/25514"
 RED_PACKET_POST_ID = 340688
 RED_PACKET_SOURCE = "https://miningcombo.com/wp-json/wp/v2/pages/26104"
 
+TOWER_POST_ID = 358161
+TOWER_SOURCE = "https://miningcombo.com/wp-json/wp/v2/pages/14474"
+
 LATEST_NEWS_POSTS = [
     {
         "enabled": True,
@@ -45,6 +48,12 @@ LATEST_NEWS_POSTS = [
         "post_id": RED_PACKET_POST_ID,
         "game_key": "binance_red_packet",
         "game_name": "Binance Red Packet",
+    },
+    {
+        "enabled": True,
+        "post_id": TOWER_POST_ID,
+        "game_key": "tower_ton",
+        "game_name": "Tower TON Telegram game",
     },
 ]
 
@@ -384,6 +393,106 @@ def sync_linked_translations(original_post, source_soup, sync_content, label):
         f"{label} translations complete: "
         f"{updated} updated, {unchanged} unchanged, {failed} failed."
     )
+    
+
+# =========================================================
+# TOWER TON
+# =========================================================
+
+def extract_tower_code(source_html):
+    soup = BeautifulSoup(source_html, "html.parser")
+    heading = next(
+        (
+            h for h in soup.find_all("h2")
+            if clean(h.get_text(" ", strip=True)).casefold()
+            == "tower daily secret code"
+        ),
+        None,
+    )
+    if heading is None:
+        return None, None
+
+    code_date = None
+    for node in heading.find_all_next(["h1", "h2", "h3", "p"]):
+        if node.name != "p":
+            break
+
+        text = clean(node.get_text(" ", strip=True))
+        date_match = re.fullmatch(r"Date\s*:\s*(.+)", text, re.I)
+        if date_match:
+            if code_date is not None:
+                break
+            try:
+                code_date = datetime.strptime(
+                    date_match.group(1), "%B %d, %Y"
+                ).date()
+            except ValueError:
+                return None, None
+            continue
+
+        if code_date is None or not re.match(
+            r"^(?:today['’]s\s+)?secret code(?:\s+is)?\s*:",
+            text,
+            re.I,
+        ):
+            continue
+
+        span = node.select_one("span.copy-text")
+        if span is None:
+            return None, None
+
+        code = clean(
+            span.get("data-original-text") or span.get_text(strip=True)
+        )
+        if re.fullmatch(r"[A-Za-z0-9]+", code):
+            return code_date, code
+        return None, None
+
+    return None, None
+
+
+def update_tower(dry_run=False):
+    source = fetch_json(TOWER_SOURCE)
+    source_html = (source.get("content") or {}).get("rendered") or ""
+    code_date, code = extract_tower_code(source_html)
+    if code_date is None or code is None:
+        print("Tower: source date or code missing/invalid. Skip.")
+        return
+
+    run_date = today()
+    if code_date != run_date:
+        print(f"Tower: source date {code_date} != {run_date} (VN). Skip.")
+        return
+
+    date_text = html.escape(readable_date(code_date))
+    safe_code = html.escape(code)
+    order = html.escape(", ".join(code))
+    area = f"""
+<h2><strong>Today's Tower Secret Code - {date_text}</strong></h2>
+<p><strong>Secret code:</strong> <code>{safe_code}</code></p>
+<p><strong>Enter in this order:</strong> {order}</p>
+<p><strong>Code date:</strong> {date_text}</p>
+""".strip()
+
+    if dry_run:
+        print(f"Tower dry run: post_id={TOWER_POST_ID}, date={code_date}, code={code}")
+        print(area)
+        return
+
+    post = get_wp_post(TOWER_POST_ID)
+    content = (post.get("content") or {}).get("raw") or ""
+    if not content:
+        raise RuntimeError("Tower post content is empty.")
+
+    soup = BeautifulSoup(content, "html.parser")
+    if len(soup.find_all("div", id="tower-answer-area")) != 1:
+        raise RuntimeError("Expected exactly one #tower-answer-area.")
+
+    if replace_area(soup, "tower-answer-area", area):
+        update_wp_post(TOWER_POST_ID, str(soup))
+        print(f"Tower: updated post {TOWER_POST_ID} | {code_date} | {code}")
+    else:
+        print("Tower: answer already up to date.")
 
 
 # =========================================================
@@ -1560,6 +1669,7 @@ def main():
         ("Dropee", update_dropee),
         ("Binance WOTD", update_wotd),
         ("Binance Red Packet", update_red_packet),
+        ("Tower", update_tower),
         ("Latest News", update_latest_news_posts),
     ]
 
