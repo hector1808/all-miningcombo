@@ -222,7 +222,7 @@ games:
   source_date_tolerance_days: 1
   
 - game_key: money_bux
-  enabled: true
+  enabled: false
   publish_time: '07:00'
   publish_day_offset: 0
   answer_type: money_bux_codes
@@ -238,7 +238,7 @@ games:
     other ways to maximize your earnings in the Money Bux Telegram mini app.
 
 - game_key: kiedex_daily_quiz
-  enabled: true
+  enabled: false
   publish_time: '07:00'
   publish_day_offset: 0
   answer_type: question_answer
@@ -285,7 +285,7 @@ games:
     Red Game Diamonds, and check the latest game updates.
 
 - game_key: ticktom_daily_combo
-  enabled: true
+  enabled: false
   publish_time: '02:00'
   publish_day_offset: 0
   source_api_url: https://miningcombo.com/wp-json/wp/v2/pages/52079
