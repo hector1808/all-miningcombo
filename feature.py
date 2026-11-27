@@ -36,6 +36,9 @@ GARDEN_GUARD_SOURCE = "https://miningcombo.com/wp-json/wp/v2/pages/62093"
 PANDAFIT_POST_ID = 358365
 PANDAFIT_SOURCE = "https://miningcombo.com/wp-json/wp/v2/pages/20761"
 
+PIXEL_WARS_POST_ID = 358369
+PIXEL_WARS_SOURCE = "https://miningcombo.com/wp-json/wp/v2/pages/61625"
+
 LATEST_NEWS_POSTS = [
     {
         "enabled": True,
@@ -74,6 +77,14 @@ LATEST_NEWS_POSTS = [
         "game_key": "pandafit",
         "game_name": "PandaFiT Telegram game",
         "date_element_id": "pandafit-news-date",
+        "date_prefix": ": ",
+    },
+    {
+        "enabled": True,
+        "post_id": PIXEL_WARS_POST_ID,
+        "game_key": "pixel_wars",
+        "game_name": "Pixel Wars Telegram game",
+        "date_element_id": "pixel-wars-news-date",
         "date_prefix": ": ",
     },
 ]
@@ -428,6 +439,124 @@ def sync_linked_translations(original_post, source_soup, sync_content, label):
         f"{label} translations complete: "
         f"{updated} updated, {unchanged} unchanged, {failed} failed."
     )
+
+# =========================================================
+# PIXEL WARS
+# =========================================================
+
+def find_pixel_wars_image(source_html, combo_date):
+    soup = BeautifulSoup(source_html, "html.parser")
+    urls = set()
+
+    for block in soup.select(".daily-combo-content"):
+        date_node = block.select_one(".daily-combo-date")
+        if date_node is None:
+            continue
+
+        label = clean(date_node.get_text(" ", strip=True))
+        match = re.fullmatch(r"Date\s*:\s*(.+)", label, re.I)
+        if not match:
+            continue
+
+        try:
+            source_date = datetime.strptime(match[1], "%d %B %Y").date()
+        except ValueError:
+            continue
+
+        if source_date != combo_date:
+            continue
+
+        for image in block.select("img.daily-combo-image"):
+            for attr in ("data-lazy-src", "data-src", "src"):
+                value = (image.get(attr) or "").strip()
+                if not value:
+                    continue
+
+                url = urljoin(PIXEL_WARS_SOURCE, html.unescape(value))
+                parts = urlsplit(url)
+                if parts.scheme == "https" and parts.hostname == "miningcombo.com":
+                    urls.add(url)
+                    break
+
+    if len(urls) > 1:
+        raise RuntimeError("Pixel Wars: multiple candidate images for today.")
+
+    return next(iter(urls), None)
+
+
+def update_pixel_wars(dry_run=False):
+    combo_date = today()
+    date_iso = combo_date.isoformat()
+    date_text = readable_date(combo_date)
+
+    source = fetch_json(PIXEL_WARS_SOURCE)
+    source_html = (source.get("content") or {}).get("rendered") or ""
+    image_url = find_pixel_wars_image(source_html, combo_date)
+
+    if not image_url:
+        print(f"Pixel Wars: no image confirmed for {date_iso} (VN). Skip.")
+        return
+
+    helpers = load_latest_news_helpers()
+    cropped = helpers.download_and_crop_image(
+        image_url, helpers.DEFAULT_CROP_TOP_RATIO
+    )
+
+    if dry_run:
+        preview = Path("pixel-wars-preview.png")
+        preview.write_bytes(cropped["bytes"])
+        print(f"Pixel Wars: {date_iso} | {image_url}")
+        print(f"Crop: {cropped['crop_top_px']} px | Preview: {preview.resolve()}")
+        return
+
+    post = get_wp_post(PIXEL_WARS_POST_ID)
+    content = (post.get("content") or {}).get("raw") or ""
+    soup = BeautifulSoup(content, "html.parser")
+    targets = soup.select("div#pixel-wars-answer-area")
+    if len(targets) != 1:
+        raise RuntimeError("Expected exactly one #pixel-wars-answer-area.")
+
+    target = targets[0]
+    image_hash = cropped["sha256"]
+    current_img = target.find("img", src=True)
+    same_image = (
+        bool(current_img)
+        and bool(current_img["src"])
+        and target.get("data-image-sha256") == image_hash
+    )
+
+    if same_image and target.get("data-combo-date") == date_iso:
+        print("Pixel Wars: answer already up to date.")
+        return
+
+    alt_text = f"Pixel Wars Daily Combo for {date_text}"
+    if same_image:
+        media_url = current_img["src"]
+    else:
+        media = helpers.upload_wp_media(
+            cfg=helpers.core.load_config(),
+            image_bytes=cropped["bytes"],
+            filename=f"pixel-wars-daily-combo-{date_iso}.png",
+            title=alt_text,
+            alt_text=alt_text,
+        )
+        media_url = media["source_url"]
+
+    markup = (
+        "<h2>Pixel Wars Daily Combo Answer</h2>"
+        f"<p><strong>Combo date:</strong> {html.escape(date_text)}</p>"
+        + helpers.build_image_answer_area(
+            media_url, alt_text, cropped["width"], cropped["height"]
+        )
+    )
+    copy_inner_html(target, BeautifulSoup(markup, "html.parser"))
+    target["data-image-sha256"] = image_hash
+    target["data-combo-date"] = date_iso
+
+    update_wp_post(PIXEL_WARS_POST_ID, str(soup))
+    print(f"Pixel Wars: updated post {PIXEL_WARS_POST_ID} | {date_iso}")
+
+
 
 # =========================================================
 # PANDAFIT
@@ -1910,6 +2039,7 @@ def main():
         ("Tower", update_tower),
         ("Garden Guard", update_garden_guard),
         ("PandaFiT", update_pandafit),
+        ("Pixel Wars", update_pixel_wars),
         ("Latest News", update_latest_news_posts),
     ]
 
