@@ -42,6 +42,9 @@ PIXEL_WARS_SOURCE = "https://miningcombo.com/wp-json/wp/v2/pages/61625"
 GIFT_KOMBAT_POST_ID = 358374
 GIFT_KOMBAT_SOURCE = "https://miningcombo.com/wp-json/wp/v2/pages/34561"
 
+BULLISH_FARM_POST_ID = 358383
+BULLISH_FARM_SOURCE = "https://miningcombo.com/wp-json/wp/v2/pages/5294"
+
 LATEST_NEWS_POSTS = [
     {
         "enabled": True,
@@ -97,6 +100,14 @@ LATEST_NEWS_POSTS = [
         "game_name": "Gift Kombat Telegram game",
         "date_element_id": "gift-kombat-news-date",
         "date_prefix": ": ",
+    },
+    {
+        "enabled": True,
+        "post_id": BULLISH_FARM_POST_ID,
+        "game_key": "bullish_farm",
+        "game_name": "Bullish Farm Telegram game",
+        "date_element_id": "bullish-farm-news-date",
+        "date_prefix": " — ",
     },
 ]
 
@@ -451,6 +462,126 @@ def sync_linked_translations(original_post, source_soup, sync_content, label):
         f"{updated} updated, {unchanged} unchanged, {failed} failed."
     )
 
+
+# =========================================================
+# BULLISH FARM
+# =========================================================
+
+def extract_bullish_farm_codes(source_html):
+    soup = BeautifulSoup(source_html, "html.parser")
+    heading = next(
+        (
+            tag for tag in soup.find_all(["h1", "h2"])
+            if re.fullmatch(
+                r"bullish farm(?: game)? daily codes?",
+                clean(tag.get_text(" ", strip=True)),
+                re.I,
+            )
+        ),
+        None,
+    )
+    if heading is None:
+        return None, {}
+
+    code_date = None
+    codes = {}
+    required = {"limited", "general"}
+    label_pattern = re.compile(
+        r"\b(limited|general)\s+code"
+        r"(?:\s+for\s+[\d,.]+\s*k?\s+coins?)?"
+        r"(?:\s+is)?\s*:\s*(CODE_SLOT_[0-9]+)\b",
+        re.I,
+    )
+
+    for p in heading.find_all_next(["h1", "h2", "h3", "p"]):
+        if p.name != "p":
+            break
+
+        text = clean(p.get_text(" ", strip=True))
+        date_match = re.fullmatch(r"Date:\s*(.+)", text, re.I)
+
+        if date_match:
+            try:
+                code_date = datetime.strptime(
+                    date_match.group(1), "%B %d, %Y"
+                ).date()
+            except ValueError:
+                return None, {}
+        else:
+            # Dùng marker tạm để ghép mỗi nhãn với đúng span chứa mã.
+            slots = {}
+            for i, span in enumerate(p.select("span.copy-text")):
+                slot = f"CODE_SLOT_{i}"
+                value = clean(span.get("data-original-text"))
+                if not re.fullmatch(r"[0-9]{4}", value):
+                    value = clean(span.get_text(" ", strip=True))
+                if re.fullmatch(r"[0-9]{4}", value):
+                    slots[slot] = value
+                span.replace_with(f" {slot} ")
+
+            if slots:
+                text = clean(p.get_text(" ", strip=True))
+                for kind, slot in label_pattern.findall(text):
+                    if slot in slots:
+                        codes[kind.lower()] = slots[slot]
+
+        if code_date is not None and required <= codes.keys():
+            break
+
+    return code_date, codes
+
+
+def update_bullish_farm(dry_run=False):
+    source = fetch_json(BULLISH_FARM_SOURCE)
+    source_html = (source.get("content") or {}).get("rendered") or ""
+    code_date, codes = extract_bullish_farm_codes(source_html)
+
+    run_date = today()
+    if code_date != run_date:
+        print(f"Bullish Farm: source date {code_date} != {run_date} (VN). Skip.")
+        return
+
+    limited = codes.get("limited")
+    general = codes.get("general")
+    if not limited or not general:
+        print("Bullish Farm: both four-digit codes are required. Skip.")
+        return
+
+    date_text = html.escape(readable_date(code_date))
+    area = f"""
+<h2>Today’s Bullish Farm Codes ({date_text})</h2>
+<figure class="wp-block-table">
+  <table>
+    <thead>
+      <tr><th scope="col">Code type</th><th scope="col">Code</th><th scope="col">Typical reward</th></tr>
+    </thead>
+    <tbody>
+      <tr><th scope="row">Limited</th><td><code>{limited}</code></td><td>200,000 coins</td></tr>
+      <tr><th scope="row">General</th><td><code>{general}</code></td><td>100,000 coins</td></tr>
+    </tbody>
+  </table>
+</figure>
+""".strip()
+
+    if dry_run:
+        print(
+            f"Bullish Farm dry run: post_id={BULLISH_FARM_POST_ID}, "
+            f"date={code_date}, limited={limited}, general={general}"
+        )
+        print(area)
+        return
+
+    post = get_wp_post(BULLISH_FARM_POST_ID)
+    content = (post.get("content") or {}).get("raw") or ""
+    soup = BeautifulSoup(content, "html.parser")
+    if len(soup.find_all("div", id="bullish-farm-answer-area")) != 1:
+        raise RuntimeError("Expected exactly one #bullish-farm-answer-area.")
+
+    if replace_area(soup, "bullish-farm-answer-area", area):
+        update_wp_post(BULLISH_FARM_POST_ID, str(soup))
+        print(f"Bullish Farm: updated post {BULLISH_FARM_POST_ID} for {code_date}.")
+    else:
+        print("Bullish Farm: codes already up to date.")
 
 # =========================================================
 # GIFT KOMBAT
@@ -2148,6 +2279,7 @@ def main():
         ("PandaFiT", update_pandafit),
         ("Pixel Wars", update_pixel_wars),
         ("Gift Kombat", update_gift_kombat),
+        ("Bullish Farm", update_bullish_farm),
         ("Latest News", update_latest_news_posts),
     ]
 
