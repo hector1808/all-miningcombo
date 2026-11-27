@@ -39,6 +39,9 @@ PANDAFIT_SOURCE = "https://miningcombo.com/wp-json/wp/v2/pages/20761"
 PIXEL_WARS_POST_ID = 358369
 PIXEL_WARS_SOURCE = "https://miningcombo.com/wp-json/wp/v2/pages/61625"
 
+GIFT_KOMBAT_POST_ID = 358374
+GIFT_KOMBAT_SOURCE = "https://miningcombo.com/wp-json/wp/v2/pages/34561"
+
 LATEST_NEWS_POSTS = [
     {
         "enabled": True,
@@ -85,6 +88,14 @@ LATEST_NEWS_POSTS = [
         "game_key": "pixel_wars",
         "game_name": "Pixel Wars Telegram game",
         "date_element_id": "pixel-wars-news-date",
+        "date_prefix": ": ",
+    },
+    {
+        "enabled": True,
+        "post_id": GIFT_KOMBAT_POST_ID,
+        "game_key": "gift_kombat",
+        "game_name": "Gift Kombat Telegram game",
+        "date_element_id": "gift-kombat-news-date",
         "date_prefix": ": ",
     },
 ]
@@ -439,6 +450,102 @@ def sync_linked_translations(original_post, source_soup, sync_content, label):
         f"{label} translations complete: "
         f"{updated} updated, {unchanged} unchanged, {failed} failed."
     )
+
+
+# =========================================================
+# GIFT KOMBAT
+# =========================================================
+
+def extract_gift_kombat_code(source_html):
+    soup = BeautifulSoup(source_html, "html.parser")
+    heading = next(
+        (
+            h2 for h2 in soup.find_all("h2")
+            if clean(h2.get_text(" ", strip=True)).casefold()
+            == "gift kombat daily cipher challenge combo"
+        ),
+        None,
+    )
+    if heading is None:
+        return None, None
+
+    code_date = None
+    code = None
+
+    # Chỉ đọc các đoạn bên dưới heading Gift Kombat.
+    for node in heading.find_all_next(["h1", "h2", "h3", "p"]):
+        if node.name != "p":
+            break
+
+        text = clean(node.get_text(" ", strip=True))
+        date_match = re.fullmatch(
+            r"Date:\s*(\d{1,2}/\d{1,2}/\d{4})", text, re.I
+        )
+        if date_match:
+            try:
+                code_date = datetime.strptime(
+                    date_match.group(1), "%d/%m/%Y"
+                ).date()
+            except ValueError:
+                return None, None
+        elif re.match(
+            r"^(?:today['’]s\s+)?cipher code(?:\s+is)?\s*:",
+            text,
+            re.I,
+        ):
+            span = node.select_one("span.copy-text")
+            if span is not None:
+                value = clean(span.get("data-original-text") or "")
+                value = value or clean(span.get_text(" ", strip=True))
+                if re.fullmatch(r"[0-9]{6}", value):
+                    code = value
+
+        if code_date is not None and code is not None:
+            return code_date, code
+
+    return code_date, code
+
+
+def update_gift_kombat(dry_run=False):
+    source = fetch_json(GIFT_KOMBAT_SOURCE)
+    source_html = (source.get("content") or {}).get("rendered") or ""
+    code_date, code = extract_gift_kombat_code(source_html)
+
+    if code_date is None or code is None:
+        print("Gift Kombat: source date or cipher code missing/invalid. Skip.")
+        return
+
+    run_date = today()
+    if code_date != run_date:
+        print(f"Gift Kombat: source date {code_date} != {run_date} (VN). Skip.")
+        return
+
+    date_text = html.escape(readable_date(code_date))
+    area = f"""
+<h2><strong>Today's Gift Kombat Daily Cipher Code ({date_text})</strong></h2>
+<p><strong>Cipher code:</strong> <code>{code}</code></p>
+<p><strong>Cipher date:</strong> {date_text}</p>
+""".strip()
+
+    if dry_run:
+        print(
+            f"Gift Kombat dry run: post_id={GIFT_KOMBAT_POST_ID}, "
+            f"date={code_date}, code={code}"
+        )
+        print(area)
+        return
+
+    post = get_wp_post(GIFT_KOMBAT_POST_ID)
+    content = (post.get("content") or {}).get("raw") or ""
+    soup = BeautifulSoup(content, "html.parser")
+    if len(soup.find_all("div", id="gift-kombat-answer-area")) != 1:
+        raise RuntimeError("Expected exactly one #gift-kombat-answer-area.")
+
+    if replace_area(soup, "gift-kombat-answer-area", area):
+        update_wp_post(GIFT_KOMBAT_POST_ID, str(soup))
+        print(f"Gift Kombat: updated post {GIFT_KOMBAT_POST_ID} | {code_date} | {code}")
+    else:
+        print("Gift Kombat: answer already up to date.")
 
 # =========================================================
 # PIXEL WARS
@@ -2040,6 +2147,7 @@ def main():
         ("Garden Guard", update_garden_guard),
         ("PandaFiT", update_pandafit),
         ("Pixel Wars", update_pixel_wars),
+        ("Gift Kombat", update_gift_kombat),
         ("Latest News", update_latest_news_posts),
     ]
 
