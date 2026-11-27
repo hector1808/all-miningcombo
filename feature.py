@@ -33,6 +33,9 @@ TOWER_SOURCE = "https://miningcombo.com/wp-json/wp/v2/pages/14474"
 GARDEN_GUARD_POST_ID = 358352
 GARDEN_GUARD_SOURCE = "https://miningcombo.com/wp-json/wp/v2/pages/62093"
 
+PANDAFIT_POST_ID = 358365
+PANDAFIT_SOURCE = "https://miningcombo.com/wp-json/wp/v2/pages/20761"
+
 LATEST_NEWS_POSTS = [
     {
         "enabled": True,
@@ -64,6 +67,14 @@ LATEST_NEWS_POSTS = [
         "game_key": "garden_guard",
         "game_name": "Garden Guard Telegram game",
         "date_element_id": "garden-guard-news-date",
+    },
+    {
+        "enabled": True,
+        "post_id": PANDAFIT_POST_ID,
+        "game_key": "pandafit",
+        "game_name": "PandaFiT Telegram game",
+        "date_element_id": "pandafit-news-date",
+        "date_prefix": ": ",
     },
 ]
 
@@ -189,9 +200,14 @@ def update_latest_news_posts():
                 date_nodes = soup.find_all(id=date_id)
                 if len(date_nodes) != 1:
                     raise RuntimeError(f"Expected exactly one #{date_id}.")
-                date_nodes[0].string = readable_date(
+
+                date_text = readable_date(
                     datetime.fromisoformat(run_date).date()
                 )
+                date_nodes[0].string = settings.get("date_prefix", "") + date_text
+                # date_nodes[0].string = readable_date(
+                #     datetime.fromisoformat(run_date).date()
+                # )
 
             update_wp_post(post_id, str(soup))
 
@@ -413,6 +429,94 @@ def sync_linked_translations(original_post, source_soup, sync_content, label):
         f"{updated} updated, {unchanged} unchanged, {failed} failed."
     )
 
+# =========================================================
+# PANDAFIT
+# =========================================================
+
+def extract_pandafit_qa(source_html):
+    soup = BeautifulSoup(source_html, "html.parser")
+    heading = next(
+        (
+            h for h in soup.find_all("h2")
+            if clean(h.get_text(" ", strip=True)).casefold()
+            == "pandafit daily question answer"
+        ),
+        None,
+    )
+    if heading is None:
+        return None, None
+
+    question = None
+    for node in heading.find_all_next(["h1", "h2", "h3", "p"]):
+        if node.name != "p":
+            break
+
+        text = clean(node.get_text(" ", strip=True))
+        match = re.fullmatch(r"(Question|Answer)\s*:\s*(.+)", text, re.I)
+        if not match:
+            continue
+
+        value = match[2].strip()
+        if match[1].casefold() == "question":
+            question = value
+            continue
+
+        if question and value.casefold().rstrip(".…") not in {
+            "updating soon", "coming soon", "tbd", "n/a",
+        }:
+            return question, value
+        break
+
+    return None, None
+
+
+def update_pandafit(dry_run=False):
+    source = fetch_json(PANDAFIT_SOURCE)
+    source_html = (source.get("content") or {}).get("rendered") or ""
+    question, answer = extract_pandafit_qa(source_html)
+
+    if not question or not answer:
+        print("PandaFiT: question or answer missing. Skip.")
+        return
+
+    run_date = today()
+    question_date = source_modified_date(source)
+    if question_date != run_date:
+        print(f"PandaFiT: source date {question_date} != {run_date} (VN). Skip.")
+        return
+
+    date_text = html.escape(readable_date(question_date))
+    markup = f"""
+<h2>PandaFiT Daily Question and Answer: {date_text}</h2>
+<p><strong>Question:</strong> {html.escape(question)}</p>
+<p><strong>Answer:</strong> <strong>{html.escape(answer)}</strong></p>
+<p><strong>Question date:</strong> {date_text} (UTC+7)</p>
+""".strip()
+
+    if dry_run:
+        print(f"PandaFiT dry run | post_id={PANDAFIT_POST_ID}")
+        print(markup)
+        return
+
+    post = get_wp_post(PANDAFIT_POST_ID)
+    content = (post.get("content") or {}).get("raw") or ""
+    soup = BeautifulSoup(content, "html.parser")
+    targets = soup.select("div#pandafit-answer-area")
+    if len(targets) != 1:
+        raise RuntimeError("Expected exactly one #pandafit-answer-area.")
+
+    target = targets[0]
+    previous_qa = (
+        extract_prefixed(target, "Question"),
+        extract_prefixed(target, "Answer"),
+    )
+    if previous_qa == (question, answer):
+        print("PandaFiT: same question and answer; keeping the existing date.")
+        return
+
+    if replace_area(soup, "pandafit-answer-area", markup):
+        update_wp_post(PANDAFIT_POST_ID, str(soup))
+        print(f"PandaFiT: updated post {PANDAFIT_POST_ID} | {question_date}")
 
 # =========================================================
 # GARDEN GUARD
@@ -1805,6 +1909,7 @@ def main():
         ("Binance Red Packet", update_red_packet),
         ("Tower", update_tower),
         ("Garden Guard", update_garden_guard),
+        ("PandaFiT", update_pandafit),
         ("Latest News", update_latest_news_posts),
     ]
 
