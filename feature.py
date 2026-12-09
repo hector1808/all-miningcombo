@@ -45,6 +45,11 @@ GIFT_KOMBAT_SOURCE = "https://miningcombo.com/wp-json/wp/v2/pages/34561"
 BULLISH_FARM_POST_ID = 358383
 BULLISH_FARM_SOURCE = "https://miningcombo.com/wp-json/wp/v2/pages/5294"
 
+RED_PACKET_QUIZ_POST_ID = 361203
+RED_PACKET_QUIZ_SOURCE = "https://redpacketcode.com/redpacket-quiz"
+RED_PACKET_QUIZ_MORE_URL = "https://redpacketcode.com/load_quizzes.php"
+RED_PACKET_QUIZ_REFERER = "https://miningcombo.com/red-packet-quiz/"
+
 LATEST_NEWS_POSTS = [
     {
         "enabled": True,
@@ -462,6 +467,475 @@ def sync_linked_translations(original_post, source_soup, sync_content, label):
         f"{updated} updated, {unchanged} unchanged, {failed} failed."
     )
 
+
+# =========================================================
+# BINANCE SQUARE RED PACKET
+# =========================================================
+
+RED_PACKET_QUIZ_AREA_ID = "red-packet-quiz-answer-area"
+RED_PACKET_QUIZ_PAGE_SIZE = 15   # load_quizzes.php returns nothing for other sizes
+RED_PACKET_QUIZ_MAX_PAGES = 40   # hard stop: 600 quizzes
+RED_PACKET_QUIZ_NEW_HOURS = 3    # how long the NEW badge stays on a quiz
+RED_PACKET_QUIZ_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+)
+
+RED_PACKET_QUIZ_AGE_UNITS = {
+    "second": 1,
+    "minute": 60,
+    "hour": 3600,
+    "day": 86400,
+    "week": 604800,
+    "month": 2592000,
+    "year": 31536000,
+}
+
+# Blue theme, inline so it survives the WordPress theme and editor.
+RED_PACKET_QUIZ_STYLE = {
+    "summary": (
+        "background:#EFF6FF;border:1px solid #BFDBFE;"
+        "border-left:5px solid #2563EB;border-radius:10px;"
+        "padding:14px 18px;margin:0 0 16px;color:#1E3A8A;"
+    ),
+    "summary_p": "margin:0 0 4px;",
+    "summary_last": "margin:0;",
+    "figure": "margin:0 0 8px;overflow-x:auto;",
+    "table": (
+        "width:100%;border-collapse:separate;border-spacing:0;"
+        "border:1px solid #BFDBFE;border-radius:10px;overflow:hidden;"
+        "font-size:15px;"
+    ),
+    "th": (
+        "background:#1D4ED8;color:#FFFFFF;font-weight:700;text-align:left;"
+        "padding:12px 14px;border:none;white-space:nowrap;"
+    ),
+    "td": (
+        "padding:12px 14px;border:none;border-top:1px solid #DBEAFE;"
+        "vertical-align:middle;color:#0F172A;"
+    ),
+    "row_even": "background:#FFFFFF;",
+    "row_odd": "background:#F8FBFF;",
+    "row_new": "background:#EFF6FF;",
+    "index": "color:#64748B;font-weight:600;",
+    "token": "font-weight:700;color:#1E3A8A;white-space:nowrap;",
+    "answer": (
+        "display:inline-block;background:#DBEAFE;color:#1E40AF;"
+        "font-weight:700;font-family:Consolas,Menlo,monospace;"
+        "padding:4px 10px;border-radius:6px;border:1px solid #BFDBFE;"
+        "word-break:break-word;"
+    ),
+    "badge": (
+        "display:inline-block;margin-left:8px;background:#2563EB;"
+        "color:#FFFFFF;font-size:11px;font-weight:700;letter-spacing:0.5px;"
+        "padding:2px 8px;border-radius:999px;vertical-align:middle;"
+    ),
+    "expire": "white-space:nowrap;",
+    "expire_today": "white-space:nowrap;color:#1D4ED8;font-weight:700;",
+    "button": (
+        "display:inline-block;background:#2563EB;color:#FFFFFF;"
+        "font-weight:600;padding:7px 14px;border-radius:8px;"
+        "text-decoration:none;white-space:nowrap;"
+    ),
+    "empty": "padding:16px;text-align:center;color:#1E3A8A;background:#F8FBFF;",
+}
+
+
+def red_packet_quiz_get(session, url, referer, params=None):
+    r = session.get(
+        url,
+        params=params,
+        headers={"User-Agent": RED_PACKET_QUIZ_UA, "Referer": referer},
+        timeout=60,
+    )
+    r.raise_for_status()
+    # The site redirects load_quizzes.php -> load_quizzes; follow it, but
+    # never accept content that ended up on another host.
+    if urlsplit(r.url).hostname != urlsplit(RED_PACKET_QUIZ_SOURCE).hostname:
+        raise RuntimeError(f"{url} redirected to unexpected host: {r.url}")
+    return r.text
+
+
+def parse_red_packet_quiz_expire(value):
+    """Source dates are DD/MM/YYYY."""
+    match = re.search(r"(\d{1,2})/(\d{1,2})/(\d{4})", value or "")
+    if not match:
+        return None
+    day, month, year = (int(x) for x in match.groups())
+    try:
+        return datetime(year, month, day).date()
+    except ValueError:
+        return None
+
+
+def parse_red_packet_quiz_age(text):
+    """'4 hours ago' -> timedelta(hours=4); None when unknown."""
+    text = clean(text).lower()
+    if text == "just now":
+        return timedelta(0)
+    match = re.search(
+        r"(\d+)\s*(second|minute|hour|day|week|month|year)s?\s+ago",
+        text,
+    )
+    if not match:
+        return None
+    return timedelta(
+        seconds=int(match.group(1)) * RED_PACKET_QUIZ_AGE_UNITS[match.group(2)]
+    )
+
+
+def parse_red_packet_quiz_iso(value, as_date=False):
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if as_date:
+        return parsed.date()
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=TZ)
+    return parsed.astimezone(TZ)
+
+
+def extract_red_packet_quizzes(source_html):
+    soup = BeautifulSoup(source_html, "html.parser")
+    quizzes = []
+
+    for packet in soup.select("div.packet"):
+        quiz_id = None
+        age = None
+
+        for span in packet.find_all("span"):
+            if "copy-code" in (span.get("class") or []):
+                continue
+            text = clean(span.get_text(" ", strip=True))
+            id_match = re.fullmatch(r"#\s*(\d+)", text)
+            if id_match and quiz_id is None:
+                quiz_id = int(id_match.group(1))
+            elif age is None and (text.lower().endswith(" ago") or text.lower() == "just now"):
+                age = parse_red_packet_quiz_age(text)
+
+        if quiz_id is None:
+            hidden = packet.select_one('input[name="quiz_id"]')
+            if hidden and str(hidden.get("value", "")).isdigit():
+                quiz_id = int(hidden["value"])
+
+        answer_el = packet.select_one("span.copy-code")
+        answer = clean(answer_el.get_text(" ", strip=True)) if answer_el else ""
+
+        if not quiz_id or not answer:
+            continue
+
+        heading = packet.find("h3")
+        token = clean(heading.get_text(" ", strip=True)) if heading else ""
+        token = re.sub(r"^Token\s+Name\s*:?\s*", "", token, flags=re.I)
+
+        link_el = packet.select_one("a.quiz-link[href]")
+        link = link_el["href"].strip() if link_el else ""
+        if urlsplit(link).scheme != "https":
+            link = ""
+
+        expire_match = re.search(
+            r"Expire\s+Date\s*:?\s*([0-9/]+)",
+            packet.get_text(" ", strip=True),
+            re.I,
+        )
+
+        quizzes.append({
+            "id": quiz_id,
+            "token": token,
+            "answer": answer,
+            "link": link,
+            "expire": parse_red_packet_quiz_expire(expire_match.group(1)) if expire_match else None,
+            "age": age,
+        })
+
+    return quizzes
+
+
+def fetch_red_packet_quizzes():
+    """Return (quizzes, complete). complete=False when the list may be partial."""
+    with requests.Session() as session:
+        first = red_packet_quiz_get(
+            session,
+            RED_PACKET_QUIZ_SOURCE,
+            RED_PACKET_QUIZ_REFERER,
+        )
+        total_match = re.search(r"const\s+totalQuizzes\s*=\s*(\d+)", first)
+        total = int(total_match.group(1)) if total_match else None
+
+        quizzes = extract_red_packet_quizzes(first)
+        offset = RED_PACKET_QUIZ_PAGE_SIZE
+
+        for _ in range(RED_PACKET_QUIZ_MAX_PAGES):
+            if total is not None and offset >= total:
+                break
+            page = red_packet_quiz_get(
+                session,
+                RED_PACKET_QUIZ_MORE_URL,
+                RED_PACKET_QUIZ_SOURCE,
+                params={"offset": offset, "limit": RED_PACKET_QUIZ_PAGE_SIZE},
+            )
+            batch = extract_red_packet_quizzes(page)
+            if not batch:
+                break
+            quizzes.extend(batch)
+            offset += RED_PACKET_QUIZ_PAGE_SIZE
+
+    unique = {}
+    for quiz in quizzes:
+        unique.setdefault(quiz["id"], quiz)
+
+    # A quiz removed on the source while we page makes the next page shift
+    # up by one, so one quiz can be skipped. Treat such a run as partial.
+    complete = total is not None and len(unique) >= total
+    return list(unique.values()), complete
+
+
+def extract_red_packet_quiz_rows(area):
+    rows = {}
+    for tr in area.select("tr[data-quiz-id]"):
+        try:
+            quiz_id = int(tr["data-quiz-id"])
+        except (KeyError, ValueError):
+            continue
+        link_el = tr.select_one("a[href]")
+        rows[quiz_id] = {
+            "id": quiz_id,
+            "token": clean(tr.get("data-token")),
+            "answer": clean(tr.get("data-answer")),
+            "link": link_el["href"].strip() if link_el else "",
+            "expire": parse_red_packet_quiz_iso(tr.get("data-expire"), as_date=True),
+            "first_seen": parse_red_packet_quiz_iso(tr.get("data-first-seen")),
+            "is_new": tr.get("data-new") == "1",
+        }
+    return rows
+
+
+def red_packet_quiz_data(rows):
+    return [
+        (q["id"], q["token"], q["answer"], q["link"], q["expire"])
+        for q in rows
+    ]
+
+
+def merge_red_packet_quizzes(source, current, complete, now):
+    new_window = timedelta(hours=RED_PACKET_QUIZ_NEW_HOURS)
+    bootstrap = not current
+    merged = {}
+    added, changed = [], []
+
+    for quiz in source:
+        old = current.get(quiz["id"])
+        if old:
+            first_seen = old["first_seen"] or now
+            if red_packet_quiz_data([old]) != red_packet_quiz_data([quiz]):
+                changed.append(quiz["id"])
+        else:
+            if quiz["age"] is not None:
+                # Use the source's "x hours ago" so an old quiz that shows up
+                # late (or on the first run) is not flagged NEW.
+                first_seen = now - quiz["age"]
+            elif bootstrap:
+                first_seen = now - new_window
+            else:
+                first_seen = now
+            added.append(quiz["id"])
+        merged[quiz["id"]] = {**quiz, "first_seen": first_seen}
+
+    if not complete:
+        # Partial source list: keep what we already show instead of dropping it.
+        for quiz_id, old in current.items():
+            merged.setdefault(quiz_id, old)
+
+    today_local = now.date()
+    rows = [
+        q for q in merged.values()
+        if q["expire"] is None or q["expire"] >= today_local
+    ]
+    rows.sort(key=lambda q: q["id"], reverse=True)
+
+    for q in rows:
+        q["is_new"] = now - q["first_seen"] < new_window
+
+    kept_ids = {q["id"] for q in rows}
+    removed = [quiz_id for quiz_id in current if quiz_id not in kept_ids]
+    added = [quiz_id for quiz_id in added if quiz_id in kept_ids]
+    return rows, added, changed, removed
+
+
+def red_packet_quiz_short_date(d):
+    return f"{d.strftime('%b')} {d.day}, {d.year}"
+
+
+def build_red_packet_quiz_area(rows, updated_at):
+    s = RED_PACKET_QUIZ_STYLE
+    esc = html.escape
+    today_local = updated_at.date()
+    new_count = sum(1 for q in rows if q["is_new"])
+
+    updated_text = (
+        f"{readable_date(updated_at.date())}, "
+        f"{updated_at.strftime('%H:%M')} (UTC+7)"
+    )
+    total_text = f"{len(rows)}"
+    if new_count:
+        total_text += (
+            f" &nbsp;·&nbsp; <strong>New in the last "
+            f"{RED_PACKET_QUIZ_NEW_HOURS} hours:</strong> {new_count}"
+        )
+
+    parts = [
+        f'<div class="red-packet-quiz-summary" '
+        f'data-updated="{esc(updated_at.isoformat(timespec="minutes"), quote=True)}" '
+        f'style="{s["summary"]}">',
+        f'<p style="{s["summary_p"]}"><strong>Last updated:</strong> {esc(updated_text)}</p>',
+        f'<p style="{s["summary_last"]}"><strong>Total active quizzes:</strong> {total_text}</p>',
+        "</div>",
+        f'<figure class="wp-block-table" style="{s["figure"]}">',
+        f'<table class="red-packet-quiz-table" style="{s["table"]}">',
+        "<thead><tr>",
+    ]
+
+    for label in ("#", "Token", "Answer", "Expires", "Quiz Link"):
+        parts.append(f'<th scope="col" style="{s["th"]}">{label}</th>')
+    parts.append("</tr></thead>")
+    parts.append("<tbody>")
+
+    if not rows:
+        parts.append(
+            f'<tr><td colspan="5" style="{s["empty"]}">'
+            "No active quizzes right now. New answers are added as soon as "
+            "creators publish them, so please check back shortly."
+            "</td></tr>"
+        )
+
+    for index, q in enumerate(rows, start=1):
+        if q["is_new"]:
+            row_style = s["row_new"]
+        else:
+            row_style = s["row_odd"] if index % 2 else s["row_even"]
+
+        attrs = {
+            "data-quiz-id": str(q["id"]),
+            "data-token": q["token"],
+            "data-answer": q["answer"],
+            "data-expire": q["expire"].isoformat() if q["expire"] else "",
+            "data-first-seen": q["first_seen"].isoformat(timespec="minutes"),
+            "data-new": "1" if q["is_new"] else "0",
+            "style": row_style,
+        }
+        attr_html = " ".join(
+            f'{name}="{esc(value, quote=True)}"' for name, value in attrs.items()
+        )
+
+        badge = f'<span style="{s["badge"]}">NEW</span>' if q["is_new"] else ""
+
+        if q["expire"] is None:
+            expire_html = f'<span style="{s["expire"]}">—</span>'
+        elif q["expire"] == today_local:
+            expire_html = f'<span style="{s["expire_today"]}">Today</span>'
+        else:
+            expire_html = (
+                f'<span style="{s["expire"]}">'
+                f"{esc(red_packet_quiz_short_date(q['expire']))}</span>"
+            )
+
+        if q["link"]:
+            link_html = (
+                f'<a href="{esc(q["link"], quote=True)}" target="_blank" '
+                f'rel="nofollow noopener" style="{s["button"]}">Open Quiz ↗</a>'
+            )
+        else:
+            link_html = "—"
+
+        parts.append(
+            f"<tr {attr_html}>"
+            f'<td style="{s["td"]}"><span style="{s["index"]}">{index}</span></td>'
+            f'<td style="{s["td"]}"><span style="{s["token"]}">{esc(q["token"] or "—")}</span></td>'
+            f'<td style="{s["td"]}"><span style="{s["answer"]}">{esc(q["answer"])}</span>{badge}</td>'
+            f'<td style="{s["td"]}">{expire_html}</td>'
+            f'<td style="{s["td"]}">{link_html}</td>'
+            "</tr>"
+        )
+
+    parts.append("</tbody></table></figure>")
+    return "\n".join(parts)
+
+
+def update_red_packet_quiz(dry_run=False):
+    now = datetime.now(TZ).replace(second=0, microsecond=0)
+
+    # 1. Source quizzes (all pages, like clicking SEE MORE until the end)
+    source, complete = fetch_red_packet_quizzes()
+    if not source:
+        print("Red Packet Quiz: no source quizzes found. Skip.")
+        return
+    if not complete:
+        print(
+            f"Red Packet Quiz: source list looks partial ({len(source)} read); "
+            "keeping rows that were not seen this run."
+        )
+
+    # 2. Current MEXC post
+    post = get_wp_post(RED_PACKET_QUIZ_POST_ID)
+    content = (post.get("content") or {}).get("raw") or ""
+    if not content:
+        raise RuntimeError("Red Packet Quiz post content is empty.")
+
+    soup = BeautifulSoup(content, "html.parser")
+    areas = soup.find_all("div", id=RED_PACKET_QUIZ_AREA_ID)
+    if len(areas) != 1:
+        raise RuntimeError(f"Expected exactly one #{RED_PACKET_QUIZ_AREA_ID}.")
+    target = areas[0]
+
+    current = extract_red_packet_quiz_rows(target)
+    current_rows = sorted(current.values(), key=lambda q: q["id"], reverse=True)
+
+    summary = target.find(attrs={"data-updated": True})
+    previous_updated = parse_red_packet_quiz_iso(summary["data-updated"]) if summary else None
+
+    # 3. Merge: detect added / changed / removed quizzes
+    rows, added, changed, removed = merge_red_packet_quizzes(
+        source, current, complete, now,
+    )
+
+    data_changed = red_packet_quiz_data(rows) != red_packet_quiz_data(current_rows)
+
+    # "Last updated" moves when the list changes, and at least once per day.
+    if data_changed or previous_updated is None or previous_updated.date() != now.date():
+        updated_at = now
+    else:
+        updated_at = previous_updated
+
+    badges_changed = (
+        [q["is_new"] for q in rows] != [q["is_new"] for q in current_rows]
+    )
+
+    if not data_changed and not badges_changed and updated_at == previous_updated:
+        print(f"Red Packet Quiz: already up to date ({len(rows)} quizzes).")
+        return
+
+    markup = build_red_packet_quiz_area(rows, updated_at)
+
+    summary_line = (
+        f"{len(current)} → {len(rows)} quizzes | "
+        f"+{len(added)} new, {len(changed)} changed, -{len(removed)} removed"
+    )
+
+    if dry_run:
+        print(f"Red Packet Quiz dry run: post_id={RED_PACKET_QUIZ_POST_ID} | {summary_line}")
+        if added:
+            print(f"  New quiz ids: {added}")
+        print(markup)
+        return
+
+    put_html(target, markup)
+    update_wp_post(RED_PACKET_QUIZ_POST_ID, str(soup))
+    print(f"Red Packet Quiz updated: {summary_line}")
+    if added:
+        print(f"  New quiz ids: {added}")
 
 # =========================================================
 # BULLISH FARM
@@ -2280,6 +2754,7 @@ def main():
         ("Pixel Wars", update_pixel_wars),
         ("Gift Kombat", update_gift_kombat),
         ("Bullish Farm", update_bullish_farm),
+        ("Binance Red Packet Quiz", update_red_packet_quiz),
         ("Latest News", update_latest_news_posts),
     ]
 
