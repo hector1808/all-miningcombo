@@ -436,7 +436,7 @@ def sync_linked_translations(original_post, source_soup, sync_content, label):
 
             language = normalize_language(translated_post.get('lang') or language)
             allowed = TRANSLATION_LANGUAGES.get(sync_content.__name__, set())
-            if language not in LOCALIZED or language not in allowed:
+            if allowed != "*" and (language not in LOCALIZED or language not in allowed):
                 print(f'{label} {language}: unsupported locale; left untouched.')
                 continue
 
@@ -471,6 +471,30 @@ def sync_linked_translations(original_post, source_soup, sync_content, label):
 # =========================================================
 # BINANCE SQUARE RED PACKET
 # =========================================================
+
+# =========================================================
+# BINANCE RED PACKET QUIZ
+# =========================================================
+#
+# Source: the "Today's Red Packet Quizzes" iframe on
+#   https://miningcombo.com/red-packet-quiz/
+# which is served by https://redpacketcode.com/redpacket-quiz.
+# The iframe shows 15 quizzes; its "SEE MORE" button calls
+#   load_quizzes.php?offset=<n>&limit=15
+# We page through it the same way.
+#
+# Every source quiz has a unique numeric id (#14552). Each table row stores
+# that id plus its data in data-* attributes, so on every run we can tell:
+#   * added   - ids not yet in the post (shown with a NEW badge)
+#   * changed - same id, different answer/token/link/expiry
+#   * removed - gone from the source (fully claimed / expired) or expired
+# The post is only written when something visible changed.
+#
+# Translations: every post linked to the EN post (Polylang) is synchronized
+# from the EN table after each run, whatever its language. The quiz data
+# (token, answer, link, expiry) is always copied from EN, never translated.
+# Labels come from RED_PACKET_QUIZ_LABELS; for a language not listed there,
+# the labels the auto-translator wrote into the table are kept.
 
 RED_PACKET_QUIZ_AREA_ID = "red-packet-quiz-answer-area"
 RED_PACKET_QUIZ_PAGE_SIZE = 15   # load_quizzes.php returns nothing for other sizes
@@ -539,6 +563,222 @@ RED_PACKET_QUIZ_STYLE = {
     ),
     "empty": "padding:16px;text-align:center;color:#1E3A8A;background:#F8FBFF;",
 }
+
+# Table labels per language. Add a language here to control its wording;
+# any other language reuses the labels already in its translated table.
+# short: date format in the Expires column; months/long: "Last updated" date
+# (without months, local_date() from the WOTD section is used when it knows
+# the language, else DD/MM/YYYY).
+RED_PACKET_QUIZ_LABELS = {
+    "en": {
+        "updated": "Last updated", "total": "Total active quizzes",
+        "new_recent": "New in the last {hours} hours",
+        "index": "#", "token": "Token", "answer": "Answer",
+        "expires": "Expires", "link": "Quiz Link", "open": "Open Quiz",
+        "today": "Today", "badge": "NEW",
+        "empty": (
+            "No active quizzes right now. New answers are added as soon as "
+            "creators publish them, so please check back shortly."
+        ),
+    },
+    "es": {
+        "updated": "Última actualización", "total": "Total de quizzes activos",
+        "new_recent": "Nuevos en las últimas {hours} horas",
+        "index": "#", "token": "Token", "answer": "Respuesta",
+        "expires": "Vence", "link": "Enlace del quiz", "open": "Abrir quiz",
+        "today": "Hoy", "badge": "NUEVO",
+        "empty": (
+            "No hay quizzes activos en este momento. Añadimos nuevas respuestas "
+            "en cuanto los creadores las publican; vuelve a consultar pronto."
+        ),
+    },
+    "pt": {
+        "updated": "Última atualização", "total": "Total de quizzes ativos",
+        "new_recent": "Novos nas últimas {hours} horas",
+        "index": "#", "token": "Token", "answer": "Resposta",
+        "expires": "Expira em", "link": "Link do quiz", "open": "Abrir quiz",
+        "today": "Hoje", "badge": "NOVO",
+        "empty": (
+            "Nenhum quiz ativo no momento. Adicionamos novas respostas assim "
+            "que os criadores as publicam; volte em breve."
+        ),
+    },
+    "ru": {
+        "updated": "Последнее обновление", "total": "Всего активных викторин",
+        "new_recent": "Новых за последние {hours} ч",
+        "index": "#", "token": "Токен", "answer": "Ответ",
+        "expires": "Действует до", "link": "Ссылка на викторину",
+        "open": "Открыть викторину", "today": "Сегодня", "badge": "НОВОЕ",
+        "short": "{d:02d}.{m:02d}.{y}",
+        "empty": (
+            "Сейчас нет активных викторин. Новые ответы добавляются сразу "
+            "после публикации, загляните чуть позже."
+        ),
+    },
+    "ar": {
+        "updated": "آخر تحديث", "total": "إجمالي الاختبارات النشطة",
+        "new_recent": "الجديدة خلال آخر {hours} ساعات",
+        "index": "#", "token": "العملة", "answer": "الإجابة",
+        "expires": "تاريخ الانتهاء", "link": "رابط الاختبار",
+        "open": "فتح الاختبار", "today": "اليوم", "badge": "جديد",
+        "empty": (
+            "لا توجد اختبارات نشطة حاليًا. نضيف الإجابات الجديدة فور نشرها، "
+            "لذا تحقق مرة أخرى قريبًا."
+        ),
+    },
+    "vi": {
+        "updated": "Cập nhật lần cuối", "total": "Tổng số quiz đang hoạt động",
+        "new_recent": "Mới trong {hours} giờ qua",
+        "index": "#", "token": "Token", "answer": "Đáp án",
+        "expires": "Hết hạn", "link": "Link quiz", "open": "Mở quiz",
+        "today": "Hôm nay", "badge": "MỚI",
+        "empty": (
+            "Hiện chưa có quiz nào đang hoạt động. Đáp án mới sẽ được thêm "
+            "ngay khi có, vui lòng quay lại sau."
+        ),
+    },
+    "id": {
+        "updated": "Terakhir diperbarui", "total": "Total kuis aktif",
+        "new_recent": "Baru dalam {hours} jam terakhir",
+        "index": "#", "token": "Token", "answer": "Jawaban",
+        "expires": "Berakhir", "link": "Tautan kuis", "open": "Buka kuis",
+        "today": "Hari ini", "badge": "BARU",
+        "empty": (
+            "Belum ada kuis aktif saat ini. Jawaban baru ditambahkan segera "
+            "setelah dipublikasikan, silakan cek kembali nanti."
+        ),
+    },
+    "tr": {
+        "updated": "Son güncelleme", "total": "Toplam aktif quiz",
+        "new_recent": "Son {hours} saatte yeni",
+        "index": "#", "token": "Token", "answer": "Cevap",
+        "expires": "Bitiş", "link": "Quiz bağlantısı", "open": "Quizi aç",
+        "today": "Bugün", "badge": "YENİ",
+        "short": "{d:02d}.{m:02d}.{y}",
+        "months": "Ocak Şubat Mart Nisan Mayıs Haziran Temmuz Ağustos Eylül Ekim Kasım Aralık".split(),
+        "empty": (
+            "Şu anda aktif quiz yok. Yeni cevaplar yayımlanır yayımlanmaz "
+            "eklenir, lütfen kısa süre sonra tekrar kontrol edin."
+        ),
+    },
+    "fr": {
+        "updated": "Dernière mise à jour", "total": "Total des quiz actifs",
+        "new_recent": "Nouveaux ces {hours} dernières heures",
+        "index": "#", "token": "Jeton", "answer": "Réponse",
+        "expires": "Expire le", "link": "Lien du quiz", "open": "Ouvrir le quiz",
+        "today": "Aujourd’hui", "badge": "NOUVEAU",
+        "months": "janvier février mars avril mai juin juillet août septembre octobre novembre décembre".split(),
+        "empty": (
+            "Aucun quiz actif pour le moment. Les nouvelles réponses sont "
+            "ajoutées dès leur publication, revenez bientôt."
+        ),
+    },
+    "de": {
+        "updated": "Zuletzt aktualisiert", "total": "Aktive Quizze insgesamt",
+        "new_recent": "Neu in den letzten {hours} Stunden",
+        "index": "#", "token": "Token", "answer": "Antwort",
+        "expires": "Läuft ab", "link": "Quiz-Link", "open": "Quiz öffnen",
+        "today": "Heute", "badge": "NEU",
+        "short": "{d:02d}.{m:02d}.{y}", "long": "{d}. {month} {y}",
+        "months": "Januar Februar März April Mai Juni Juli August September Oktober November Dezember".split(),
+        "empty": (
+            "Derzeit gibt es keine aktiven Quizze. Neue Antworten werden "
+            "sofort nach Veröffentlichung hinzugefügt, schau bald wieder vorbei."
+        ),
+    },
+    "zh-hant": {
+        "updated": "最後更新", "total": "進行中的測驗總數",
+        "new_recent": "最近 {hours} 小時新增",
+        "index": "#", "token": "代幣", "answer": "答案",
+        "expires": "到期日", "link": "測驗連結", "open": "開啟測驗",
+        "today": "今天", "badge": "新",
+        "short": "{y}/{m:02d}/{d:02d}",
+        "empty": "目前沒有進行中的測驗。新答案發布後會立即加入，請稍後再來查看。",
+    },
+}
+
+RED_PACKET_QUIZ_RTL = {"ar", "fa", "he", "ur"}
+
+
+def red_packet_quiz_language_labels(language):
+    """Built-in labels for a language, or None when it is not listed."""
+    language = str(language or "en").lower()
+    return (
+        RED_PACKET_QUIZ_LABELS.get(language)
+        or RED_PACKET_QUIZ_LABELS.get(language.split("-")[0])
+    )
+
+
+def harvest_red_packet_quiz_labels(area):
+    """Read the labels an auto-translator wrote into a translated table."""
+    found = {}
+    if area is None:
+        return found
+
+    def label(node):
+        text = clean(node.get_text(" ", strip=True)) if node else ""
+        text = text.rstrip(":：").replace("↗", "").strip()
+        return text if 0 < len(text) <= 60 else None
+
+    summary = area.find(attrs={"data-updated": True}) or area
+    paragraphs = summary.find_all("p")
+    if len(paragraphs) >= 2:
+        for key, p in (("updated", paragraphs[0]), ("total", paragraphs[1])):
+            value = label(p.find("strong"))
+            if value:
+                found[key] = value
+
+    headers = area.find_all("th")
+    if len(headers) == 5:
+        for key, th in zip(("index", "token", "answer", "expires", "link"), headers):
+            value = label(th)
+            if value:
+                found[key] = value
+
+    button = area.select_one("tbody a[href]")
+    value = label(button)
+    if value:
+        found["open"] = value
+
+    return found
+
+
+def red_packet_quiz_labels(language, translated_area=None):
+    labels = dict(RED_PACKET_QUIZ_LABELS["en"])
+    if language == "en":
+        return labels
+    builtin = red_packet_quiz_language_labels(language)
+    if builtin:
+        labels.update(builtin)
+        return labels
+    # Unknown language: keep the auto-translated labels; parts we cannot
+    # read back are not shown in English (date instead of "Today", no
+    # "new in the last N hours" line).
+    labels.update(harvest_red_packet_quiz_labels(translated_area))
+    labels["today"] = None
+    labels["new_recent"] = None
+    return labels
+
+
+def red_packet_quiz_long_date(d, language, labels):
+    if language == "en":
+        return readable_date(d)
+    if labels.get("months"):
+        return labels.get("long", "{d} {month} {y}").format(
+            d=d.day, month=labels["months"][d.month - 1], y=d.year,
+        )
+    try:
+        return local_date(d, language)  # shared helper (WOTD section)
+    except Exception:
+        return f"{d.day:02d}/{d.month:02d}/{d.year}"
+
+
+def red_packet_quiz_rtl_style(style):
+    return (
+        style.replace("text-align:left", "text-align:right")
+        .replace("border-left:", "border-right:")
+        .replace("margin-left:", "margin-right:")
+    )
 
 
 def red_packet_quiz_get(session, url, referer, params=None):
@@ -769,47 +1009,54 @@ def red_packet_quiz_short_date(d):
     return f"{d.strftime('%b')} {d.day}, {d.year}"
 
 
-def build_red_packet_quiz_area(rows, updated_at):
-    s = RED_PACKET_QUIZ_STYLE
+def build_red_packet_quiz_area(rows, updated_at, language="en", labels=None):
+    rtl = language.split("-")[0] in RED_PACKET_QUIZ_RTL
+    s = {
+        key: red_packet_quiz_rtl_style(value) if rtl else value
+        for key, value in RED_PACKET_QUIZ_STYLE.items()
+    }
+    L = labels or red_packet_quiz_labels(language)
     esc = html.escape
     today_local = updated_at.date()
     new_count = sum(1 for q in rows if q["is_new"])
 
     updated_text = (
-        f"{readable_date(updated_at.date())}, "
+        f"{red_packet_quiz_long_date(updated_at.date(), language, L)}, "
         f"{updated_at.strftime('%H:%M')} (UTC+7)"
     )
     total_text = f"{len(rows)}"
-    if new_count:
+    if new_count and L.get("new_recent"):
+        recent = L["new_recent"].format(hours=RED_PACKET_QUIZ_NEW_HOURS)
         total_text += (
-            f" &nbsp;·&nbsp; <strong>New in the last "
-            f"{RED_PACKET_QUIZ_NEW_HOURS} hours:</strong> {new_count}"
+            f" &nbsp;·&nbsp; <strong>{esc(recent)}:</strong> {new_count}"
         )
 
+    lang_attr = "" if language == "en" else f'data-lang="{esc(language, quote=True)}" '
     parts = [
         f'<div class="red-packet-quiz-summary" '
         f'data-updated="{esc(updated_at.isoformat(timespec="minutes"), quote=True)}" '
-        f'style="{s["summary"]}">',
-        f'<p style="{s["summary_p"]}"><strong>Last updated:</strong> {esc(updated_text)}</p>',
-        f'<p style="{s["summary_last"]}"><strong>Total active quizzes:</strong> {total_text}</p>',
+        f'{lang_attr}style="{s["summary"]}">',
+        f'<p style="{s["summary_p"]}"><strong>{esc(L["updated"])}:</strong> {esc(updated_text)}</p>',
+        f'<p style="{s["summary_last"]}"><strong>{esc(L["total"])}:</strong> {total_text}</p>',
         "</div>",
         f'<figure class="wp-block-table" style="{s["figure"]}">',
         f'<table class="red-packet-quiz-table" style="{s["table"]}">',
         "<thead><tr>",
     ]
 
-    for label in ("#", "Token", "Answer", "Expires", "Quiz Link"):
-        parts.append(f'<th scope="col" style="{s["th"]}">{label}</th>')
+    for key in ("index", "token", "answer", "expires", "link"):
+        parts.append(f'<th scope="col" style="{s["th"]}">{esc(L[key])}</th>')
     parts.append("</tr></thead>")
     parts.append("<tbody>")
 
     if not rows:
         parts.append(
             f'<tr><td colspan="5" style="{s["empty"]}">'
-            "No active quizzes right now. New answers are added as soon as "
-            "creators publish them, so please check back shortly."
+            f'{esc(L["empty"])}'
             "</td></tr>"
         )
+
+    answer_dir = ' dir="auto"' if rtl else ""
 
     for index, q in enumerate(rows, start=1):
         if q["is_new"]:
@@ -822,7 +1069,7 @@ def build_red_packet_quiz_area(rows, updated_at):
             "data-token": q["token"],
             "data-answer": q["answer"],
             "data-expire": q["expire"].isoformat() if q["expire"] else "",
-            "data-first-seen": q["first_seen"].isoformat(timespec="minutes"),
+            "data-first-seen": (q["first_seen"] or updated_at).isoformat(timespec="minutes"),
             "data-new": "1" if q["is_new"] else "0",
             "style": row_style,
         }
@@ -830,22 +1077,27 @@ def build_red_packet_quiz_area(rows, updated_at):
             f'{name}="{esc(value, quote=True)}"' for name, value in attrs.items()
         )
 
-        badge = f'<span style="{s["badge"]}">NEW</span>' if q["is_new"] else ""
+        badge = f'<span style="{s["badge"]}">{esc(L["badge"])}</span>' if q["is_new"] else ""
 
         if q["expire"] is None:
             expire_html = f'<span style="{s["expire"]}">—</span>'
-        elif q["expire"] == today_local:
-            expire_html = f'<span style="{s["expire_today"]}">Today</span>'
+        elif q["expire"] == today_local and L.get("today"):
+            expire_html = f'<span style="{s["expire_today"]}">{esc(L["today"])}</span>'
         else:
-            expire_html = (
-                f'<span style="{s["expire"]}">'
-                f"{esc(red_packet_quiz_short_date(q['expire']))}</span>"
-            )
+            d = q["expire"]
+            if language == "en":
+                expire_text = red_packet_quiz_short_date(d)
+            else:
+                expire_text = L.get("short", "{d:02d}/{m:02d}/{y}").format(
+                    d=d.day, m=d.month, y=d.year,
+                )
+            expire_style = s["expire_today"] if d == today_local else s["expire"]
+            expire_html = f'<span style="{expire_style}">{esc(expire_text)}</span>'
 
         if q["link"]:
             link_html = (
                 f'<a href="{esc(q["link"], quote=True)}" target="_blank" '
-                f'rel="nofollow noopener" style="{s["button"]}">Open Quiz ↗</a>'
+                f'rel="nofollow noopener" style="{s["button"]}">{esc(L["open"])} ↗</a>'
             )
         else:
             link_html = "—"
@@ -854,7 +1106,7 @@ def build_red_packet_quiz_area(rows, updated_at):
             f"<tr {attr_html}>"
             f'<td style="{s["td"]}"><span style="{s["index"]}">{index}</span></td>'
             f'<td style="{s["td"]}"><span style="{s["token"]}">{esc(q["token"] or "—")}</span></td>'
-            f'<td style="{s["td"]}"><span style="{s["answer"]}">{esc(q["answer"])}</span>{badge}</td>'
+            f'<td style="{s["td"]}"><span{answer_dir} style="{s["answer"]}">{esc(q["answer"])}</span>{badge}</td>'
             f'<td style="{s["td"]}">{expire_html}</td>'
             f'<td style="{s["td"]}">{link_html}</td>'
             "</tr>"
@@ -915,27 +1167,92 @@ def update_red_packet_quiz(dry_run=False):
 
     if not data_changed and not badges_changed and updated_at == previous_updated:
         print(f"Red Packet Quiz: already up to date ({len(rows)} quizzes).")
-        return
+    else:
+        markup = build_red_packet_quiz_area(rows, updated_at)
 
-    markup = build_red_packet_quiz_area(rows, updated_at)
+        summary_line = (
+            f"{len(current)} → {len(rows)} quizzes | "
+            f"+{len(added)} new, {len(changed)} changed, -{len(removed)} removed"
+        )
 
-    summary_line = (
-        f"{len(current)} → {len(rows)} quizzes | "
-        f"+{len(added)} new, {len(changed)} changed, -{len(removed)} removed"
-    )
+        if dry_run:
+            print(f"Red Packet Quiz dry run: post_id={RED_PACKET_QUIZ_POST_ID} | {summary_line}")
+            if added:
+                print(f"  New quiz ids: {added}")
+            print(markup)
+            return
 
-    if dry_run:
-        print(f"Red Packet Quiz dry run: post_id={RED_PACKET_QUIZ_POST_ID} | {summary_line}")
+        put_html(target, markup)
+        update_wp_post(RED_PACKET_QUIZ_POST_ID, str(soup))
+        print(f"Red Packet Quiz updated: {summary_line}")
         if added:
             print(f"  New quiz ids: {added}")
-        print(markup)
+
+    if dry_run:
         return
 
-    put_html(target, markup)
-    update_wp_post(RED_PACKET_QUIZ_POST_ID, str(soup))
-    print(f"Red Packet Quiz updated: {summary_line}")
-    if added:
-        print(f"  New quiz ids: {added}")
+    # Run even when EN is unchanged, so a translation that failed or was
+    # just created is filled on the next run.
+    sync_linked_translations(
+        post,
+        soup,
+        sync_red_packet_quiz_translation_content,
+        "Red Packet Quiz",
+    )
+
+
+def red_packet_quiz_area_state(area):
+    """What a reader sees, ignoring how WordPress re-serializes styles."""
+    rows = sorted(
+        extract_red_packet_quiz_rows(area).values(),
+        key=lambda q: q["id"],
+        reverse=True,
+    )
+    summary = area.find(attrs={"data-updated": True})
+    return (
+        summary.get("data-updated") if summary else None,
+        [
+            (*row, q["is_new"], q["first_seen"])
+            for row, q in zip(red_packet_quiz_data(rows), rows)
+        ],
+        clean(area.get_text(" ", strip=True)),
+    )
+
+
+def sync_red_packet_quiz_translation_content(source_soup, translated_soup, language):
+    """Copy the EN quiz table into a translated post, in that language."""
+    source_area = source_soup.find("div", id=RED_PACKET_QUIZ_AREA_ID)
+    if not source_area:
+        raise RuntimeError(f"EN post is missing #{RED_PACKET_QUIZ_AREA_ID}")
+
+    areas = translated_soup.find_all("div", id=RED_PACKET_QUIZ_AREA_ID)
+    if len(areas) != 1:
+        raise RuntimeError(
+            f"Expected exactly one #{RED_PACKET_QUIZ_AREA_ID} in the "
+            f"translation, found {len(areas)}; restore the marker div."
+        )
+    area = areas[0]
+
+    summary = source_area.find(attrs={"data-updated": True})
+    updated_at = parse_red_packet_quiz_iso(summary.get("data-updated")) if summary else None
+    if updated_at is None:
+        raise RuntimeError("EN table has not been generated yet; translation left intact")
+
+    rows = sorted(
+        extract_red_packet_quiz_rows(source_area).values(),
+        key=lambda q: q["id"],
+        reverse=True,
+    )
+
+    labels = red_packet_quiz_labels(language, area)
+    markup = build_red_packet_quiz_area(rows, updated_at, language, labels)
+    planned = BeautifulSoup(f"<div>{markup}</div>", "html.parser").div
+
+    if red_packet_quiz_area_state(area) == red_packet_quiz_area_state(planned):
+        return False
+
+    put_html(area, markup)
+    return True
 
 # =========================================================
 # BULLISH FARM
@@ -2452,6 +2769,7 @@ LOCALIZED.update({
 TRANSLATION_LANGUAGES = {
     "sync_red_packet_translation_content": {"es", "ru", "zh-hant", "ar", "sr"},
     "sync_wotd_translation_content": {"es", "ru", "id", "vi", "pt", "zh-hant", "hi"},
+    "sync_red_packet_quiz_translation_content": "*",
 }
 
 
