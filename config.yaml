@@ -22,7 +22,7 @@ google_sheet:
   sheet_id_env: GOOGLE_SHEET_ID
   worksheet_name: miningcombo_logs
 openai:
-  model: gpt-5-nano
+  model: gpt-6-luna
 defaults:
   question_selector: p.has-text-align-left.wp-block-paragraph
   answer_selector: p.has-text-align-left.wp-block-paragraph
@@ -318,7 +318,7 @@ img_quiz:
   defaults:
     image_selector: img.daily-combo-image
     crop_top_ratio: 0.10
-    latest_news_model: gpt-5-nano-2025-08-07
+    latest_news_model: gpt-6-luna
   games:
   - game_key: hamster_gamedev_daily_combo
     game_name: Hamster Kombat GameDev Heroes
