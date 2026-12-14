@@ -24,7 +24,7 @@ import main as core
 
 DEFAULT_IMAGE_SELECTOR = "img.daily-combo-image"
 DEFAULT_CROP_TOP_RATIO = 0.10
-DEFAULT_LATEST_NEWS_MODEL = "gpt-5-nano-2025-08-07"
+DEFAULT_LATEST_NEWS_MODEL = "gpt-6-luna"
 
 
 def get_image_quiz_settings(cfg):
